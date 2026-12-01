@@ -76,4 +76,4 @@ Windows SmartScreen may say “unknown publisher” the first time you open an u
 
 ## License
 
-No license file is included yet. All rights reserved until one is added.
+This project is released under the [MIT License](LICENSE). Copyright (c) 2026 Kyle R. Hudson.

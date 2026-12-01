@@ -167,3 +167,7 @@ NOTES / LIMITS
     [--whisper-engine gpu|cpu] [--whisper-model large-v3-turbo-q5_0] [--audio-track N] [--duration 300]
     [--then-translate] [--log run.log]
   (the EXE has no console window, so results go to files; --log writes the log.)
+
+LICENSE
+This software is released under the MIT License. Copyright (c) 2026 Kyle R. Hudson.
+See the LICENSE file for the full text.
