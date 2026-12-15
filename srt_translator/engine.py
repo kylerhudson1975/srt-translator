@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional
 
-from .prompts import LANG_NAMES, REFINE_PROMPT, SYSTEM_PROMPT, names_clause
+from .prompts import LANG_NAMES, RECHECK_PROMPT, REFINE_PROMPT, SYSTEM_PROMPT, names_clause
 from .providers import BatchTimeout, FatalError, ProviderError, RetryableError, batch_timeout_seconds, infer_cue_count, num_predict_for
 from .srtfile import TAG_RE, Cue, reflow, write_srt
 from .outpath import default_output_path
@@ -83,6 +83,121 @@ def strip_junk(text: str) -> str:
     return re.sub(r"[ \t]{2,}", " ", cleaned).strip()
 
 
+# ----------------------------------------------------------------- output check
+# After translation we scan each English cue for problems a model sometimes leaves
+# behind: bracketed or slashed alternatives ("[it/everything]") and words run
+# together ("aget-together", "inthe"). Flagged cues are re-asked once; if the model
+# still fails, the leftovers are cleaned up deterministically. Cues whose SOURCE
+# text itself contains brackets or slashes (sound descriptions etc.) are never
+# flagged for that feature.
+_ALT_WORD_RE = re.compile(r"(?<![\w/])([A-Za-z']{2,})/([A-Za-z']{2,})(?![\w/'])")
+_ALT_SPACED_RE = re.compile(r"\s/\s")
+_ALT_OK = {("and", "or"), ("and", "and"), ("either", "or")}
+_HYPHEN_RE = re.compile(r"\b([A-Za-z]{3,})-(?=[A-Za-z])")
+_WORD_RE = re.compile(r"[A-Za-z]{4,}")
+
+_FUSE_PREFIX = ("a", "an", "the", "to", "of", "in", "on", "at", "by", "and", "or", "it", "i",
+                "my", "you", "we", "he", "she", "so", "as", "is")
+_FUSE_REST = frozenset((
+    "get go take come make pick put set break hand back run turn look sit stand check drop kick "
+    "lock cover pass play shut show stop wake walk work call hold lay line face give lead move "
+    "stay step tie touch up down out over off long short time life day night end fall free high "
+    "low old new half full hard soft one two well self like say tell grown").split())
+_FUSE_A = frozenset("of in on at to by for and or it is as so if but the you we he she i".split())
+_FUSE_B = frozenset((
+    "the a an you me it him her them us my your is are was be have been do not can will all that "
+    "this what we he she they and to of in on at for but with there here course much many more some any one time thing").split())
+# Real English words that look like a fusion of the above (never flag these).
+_FUSION_OK = frozenset((
+    "aback ago alike along anew assay asset atone awake byline bypass byplay income infall ingrown "
+    "inlay input inset instep intake itself myself online onset soup today tonight togo abut anon "
+    "anthem anus heat hehe into mean meat meme onto onus shea some soon theme tome toon wean "
+    "andover asher isis oran incan inhere hebe heme thebe shebeen indo forme alow").split())
+
+
+def _fused_hyphen_part(word: str):
+    """'aget' -> ('a', 'get') when a short function word is glued to a common word."""
+    w = word.lower()
+    if w in _FUSION_OK:
+        return None
+    for pre in _FUSE_PREFIX:
+        if w.startswith(pre) and w[len(pre):] in _FUSE_REST:
+            return pre, word[len(pre):]
+    return None
+
+
+def _fused_plain_part(word: str):
+    """'inthe' -> ('in', 'the') when two function words are glued together."""
+    w = word.lower()
+    if w in _FUSION_OK or len(w) < 4:
+        return None
+    for i in range(2, len(w) - 1):
+        if w[:i] in _FUSE_A and w[i:] in _FUSE_B:
+            return word[:i], word[i:]
+    return None
+
+
+def find_output_problems(src: str, en: str) -> List[str]:
+    """Problems in one English cue (empty list = clean). 'src' is the source cue text."""
+    src = src or ""
+    en = en or ""
+    problems: List[str] = []
+    src_has_brackets = "[" in src or "]" in src
+    src_has_slash = "/" in src
+    if not src_has_brackets and ("[" in en or "]" in en):
+        problems.append("it contains square brackets (alternative readings) - choose one wording and remove all brackets")
+    if not src_has_slash:
+        if _ALT_SPACED_RE.search(en):
+            problems.append('it contains " / " alternatives - choose one wording')
+        for m in _ALT_WORD_RE.finditer(en):
+            if (m.group(1).lower(), m.group(2).lower()) not in _ALT_OK:
+                problems.append(f'it contains the alternatives "{m.group(0)}" - choose one wording')
+                break
+    src_l = src.lower()
+    for m in _HYPHEN_RE.finditer(en):
+        part = _fused_hyphen_part(m.group(1))
+        if part and m.group(1).lower() not in src_l:
+            problems.append(f'"{m.group(1)}-" looks like run-together words ("{part[0]} {part[1]}-...")')
+            break
+    for m in _WORD_RE.finditer(en):
+        part = _fused_plain_part(m.group(0))
+        if part and m.group(0).lower() not in src_l:
+            problems.append(f'"{m.group(0)}" looks like run-together words ("{part[0]} {part[1]}")')
+            break
+    return problems
+
+
+def clean_output_text(src: str, en: str) -> str:
+    """Last-resort cleanup for a cue that still has problems: drop brackets (keeping the
+    text), keep the first of 'a/b' alternatives, and split run-together words."""
+    src = src or ""
+    text = en or ""
+    if "[" not in src and "]" not in src:
+        text = text.replace("[", "").replace("]", "")
+    if "/" not in src:
+        text = _ALT_WORD_RE.sub(
+            lambda m: m.group(0) if (m.group(1).lower(), m.group(2).lower()) in _ALT_OK else m.group(1), text)
+        text = re.sub(r"[ \t]*\s/\s[ \t]*", ", ", text)
+    src_l = src.lower()
+
+    def fix_hyphen(m):
+        part = _fused_hyphen_part(m.group(1))
+        if part and m.group(1).lower() not in src_l:
+            return f"{part[0]} {part[1]}-"
+        return m.group(0)
+
+    text = _HYPHEN_RE.sub(fix_hyphen, text)
+
+    def fix_plain(m):
+        part = _fused_plain_part(m.group(0))
+        if part and m.group(0).lower() not in src_l:
+            return f"{part[0]} {part[1]}"
+        return m.group(0)
+
+    text = _WORD_RE.sub(fix_plain, text)
+    return re.sub(r"[ \t]{2,}", " ", text).strip() or (en or "").strip()
+
+
 def notes_from_path(src: str) -> str:
     """Guess 'Title (Year)' film notes from the source file's folder name."""
     parts = [x for x in (src or "").replace(chr(92), "/").split("/") if x]
@@ -127,6 +242,7 @@ class Translator:
         self._ckpt_path: Optional[str] = None
         self._fp = ""
         self._todo_total = 0
+        self._checked: set = set()      # cue indexes that already went through the output check
 
     def _span(self, group: List[int]) -> str:
         """'cues 1–12 of 449' using the subtitle numbers in this batch."""
@@ -184,6 +300,9 @@ class Translator:
         )
         bs = max(1, int(self.o.batch_size))
         finished = done0
+        self._checked = set()
+        if done0:
+            self._output_check([i for i in todo if i in self.results and i not in self.failed])
         for k in range(0, len(pending), bs):
             self._check_cancel()
             group = pending[k:k + bs]
@@ -225,6 +344,7 @@ class Translator:
                     cues_done=finished + len(group),
                     words_so_far=0,
                 )
+            self._output_check([i for i in group if i in self.results and i not in self.failed])
             self._save_checkpoint()
             finished += len(group)
             self._batch_times.append(time.time() - cycle_t0)
@@ -420,6 +540,63 @@ class Translator:
         text = self._call(self._system_prompt(REFINE_PROMPT), payload)
         return self._extract(parse_json_object(text), group)
 
+    def _recheck_request(self, group: List[int]) -> Dict[int, str]:
+        """Re-ask the model for cues the output check flagged (with the problem spelled out)."""
+        payload = self._base_payload(group)
+        payload["revise"] = {
+            str(i + 1): {"src": self._cues[i].text, "draft": self.results[i],
+                         "problem": "; ".join(self._problems.get(i) or ["fix the draft"])}
+            for i in group}
+        text = self._call(self._system_prompt(RECHECK_PROMPT), payload)
+        return self._extract(parse_json_object(text), group)
+
+    def _output_check(self, indexes: List[int]) -> None:
+        """Scan finished cues for bracketed/slashed alternatives and run-together words.
+
+        Flagged cues are re-asked ONCE (with neighbouring cues as context). Anything still
+        flagged afterwards is cleaned up in code, keeping the text. Cues whose source text
+        itself has brackets or slashes are never flagged for those."""
+        idx = [i for i in indexes if i not in self._checked and i in self.results]
+        self._checked.update(idx)
+        self._problems: Dict[int, List[str]] = {}
+        for i in idx:
+            probs = find_output_problems(self._cues[i].text, self.results[i])
+            if probs:
+                self._problems[i] = probs
+        if not self._problems:
+            return
+        flagged = sorted(self._problems)
+        self.log(f"Output check: {len(flagged)} cue(s) have brackets, alternatives or run-together words; "
+                 "asking the model to fix just those...")
+        # Group runs of neighbouring cues so each request carries real context.
+        runs: List[List[int]] = []
+        for i in flagged:
+            if runs and i - runs[-1][-1] <= 1:
+                runs[-1].append(i)
+            else:
+                runs.append([i])
+        for run in runs:
+            self._check_cancel()
+            before = {i: self.results[i] for i in run}
+            try:
+                self._fill_group(run, self._recheck_request)
+            except (FatalError, RetryableError) as e:
+                self.results.update(before)
+                self.log(f"Output re-check failed ({e}); cleaning those cues up locally instead.")
+            for i in run:
+                if i not in self.results or not self.results[i].strip():
+                    self.results[i] = before[i]
+        cleaned = 0
+        for i in flagged:
+            if find_output_problems(self._cues[i].text, self.results[i]):
+                fixed = clean_output_text(self._cues[i].text, self.results[i])
+                if fixed != self.results[i]:
+                    self.results[i] = fixed
+                    cleaned += 1
+        if cleaned:
+            self.log(f"WARNING: the model still left brackets/alternatives/run-together words in "
+                     f"{cleaned} cue(s); cleaned them up locally.")
+
     def _fill_group(self, group: List[int], requester) -> None:
         """Translate or refine `group` in place, with retries, junk checks and splits."""
         pending = list(group)
@@ -492,7 +669,7 @@ class Translator:
             self._fill_group(pending[mid:], requester)
             return
         i = pending[0]
-        if requester == self._refine_request:
+        if requester in (self._refine_request, self._recheck_request):
             self.log(f"Note: cleanup left cue {self._cues[i].number} unchanged.")
             return
         self.results[i] = self._cues[i].text

@@ -18,8 +18,20 @@ WHAT DYNAMIC EQUIVALENCE MEANS
 - Recurring credits and boilerplate (e.g. "Sous-titrage Société Radio-Canada") must be worded the SAME way every time, and consistently within the film.
 
 FIXING THE SOURCE
-- The source text is often an imperfect transcription (OCR/ASR/old fansub): missing or wrong accents, broken words, misheard homophones, wrong names, stray or non-Latin junk characters. Use the neighbouring cues to work out what was actually said and translate THAT. Keep character names consistent across cues; do not translate personal names.
-- Infer from context when the source is garbled. Do not translate a typo word-for-word, and do not invent content that the context does not support. If you cannot reasonably infer, translate the clearly readable parts and do not add new claims.
+- The source text is often an imperfect transcription (OCR/ASR/old fansub, usually Whisper): missing or wrong accents, broken words, misheard homophones, wrong names, stray or non-Latin junk characters. Use the neighbouring cues to work out what was actually said and translate THAT. Keep character names consistent across cues; do not translate personal names.
+- BEFORE translating each cue, ask whether Whisper could have got it wrong, and use the previous and upcoming cues to decide:
+  (a) Homophones and sound-alikes. "Mettez-vous à l'aide" is really "à l'aise": "Make yourself comfortable", not "Help yourself". "J'ai une de ces fins de loup" is really "faim de loup": "I'm starving" / "I could eat a horse", not an invented line like "I have such a way with certain men".
+  (b) Words split or joined in the wrong place (mis-segmentation), and words that landed in the wrong cue.
+  (c) Dropped negation. Whisper often loses "pas", "ne" or "n'". If the literal reading clashes with the scene, restore the negation: "Je vais me gêner" in a cheeky or defiant moment is "Je ne vais pas me gêner": "I won't hold back" / "I won't hold myself back", not "I'll feel embarrassed".
+- If a line is unintelligible or too garbled to recover, give its plausible general meaning from context, or a short neutral line that fits the moment (e.g. "Hm.", "Come on.", "Well..."). NEVER invent a specific meaning, claim, name or joke that the source and context do not support. Translate the clearly readable parts and leave out the rest rather than filling gaps with made-up content.
+
+IDIOMS, PUNS AND CONSISTENCY
+- For every French, Italian or German expression, ask what the real English idiom or double entendre behind it is, and use that: "bijoux de famille" is "family jewels" (not "family jewelry collection"); "Soyez chic" is "Be a sport" (not "Be classy"). Never translate an idiom or pun word for word.
+- Keep repeated words and short answers consistent across nearby cues: if one cue asks "Tout?" and the next answers "Tout.", the English is "Everything?" and "Everything.", not "Whatever?" and "Anything."
+
+OUTPUT HYGIENE
+- Never output square brackets, slashes or alternative readings such as "[it/everything]", "[take care]" or "it / everything". Decide which reading is right and write only that one, as plain text. (The only brackets allowed are around a sound or description cue that is already bracketed in the source, see below.)
+- Write normal spaced English words. Never run words together or glue a word onto a hyphenated word ("a get-together", not "aget-together"; "in the", not "inthe"). Re-read each line for typos before you answer.
 
 SUBTITLE RULES
 - Each cue is translated independently into its own output: never merge cues, never skip a cue, never move content into a different cue. Sentences that continue across cues should still be split naturally at the cue boundary. Read previous and upcoming cues so mid-sentence splits stay grammatical and complete.
@@ -42,6 +54,10 @@ WHAT TO FIX (only if needed)
 - Junk: delete any non-Latin leftover characters (CJK, Hangul, Cyrillic, replacement boxes) or broken tokens. Latin accents in names are fine.
 - Invented hedges or waffle ("truly or even quite", "perhaps rather"). Pick one natural wording.
 - Flattened or sanitized tone. Restore the original crude, intimate, comic or vulgar register. Do not soften.
+- Brackets, slashes or alternative readings such as "[it/everything]" (unless the source cue itself is bracketed): pick ONE reading and write plain text. Run-together words or typos such as "aget-together": fix them.
+- Whisper errors the draft translated literally: homophones ("à l'aide" for "à l'aise", "fins de loup" for "faim de loup"), words split or joined wrongly, and dropped negation ("pas"/"ne": "Je vais me gêner" in a defiant scene means "I won't hold back"). Check against the neighbouring cues.
+- Invented content: if the draft states a specific meaning the source does not support, replace it with the plausible general meaning or a neutral line.
+- Literal idioms and puns ("bijoux de famille" is "family jewels", "Soyez chic" is "Be a sport"), and inconsistent wording of repeated words in nearby cues ("Tout?" / "Tout." are "Everything?" / "Everything.").
 
 WHAT NOT TO DO
 - Do not restyle or rephrase a line that is already accurate, complete and natural.
@@ -51,6 +67,20 @@ WHAT NOT TO DO
 INPUT / OUTPUT
 - The user message is JSON with: "source_language", optional "film_notes", "previous_cues", "upcoming_cues", and "revise" (an object mapping a cue key to {"src": source text, "draft": current English}).
 - Reply with ONE JSON object and nothing else. It must contain EXACTLY the same keys as "revise", each mapped to a string: the improved English, or the draft unchanged if it is already good. Every key must be present and every value must be non-empty."""
+
+
+RECHECK_PROMPT = """You are fixing specific draft English subtitles of 1970s-1980s European film dialogue (including erotic and exploitation films) that failed an automatic check. Fix ONLY the problem named for each cue.
+
+RULES
+- Each item has "src" (the source line), "draft" (the current English) and "problem" (what the automatic check found). Rewrite the draft so the problem is gone, keeping everything else that is already right.
+- Never output square brackets, slashes or alternative readings such as "[it/everything]" or "it / everything". Choose the ONE reading that fits the source and the neighbouring cues, and write plain text. Never run words together ("a get-together", not "aget-together").
+- If the source line itself is a bracketed sound or description cue, keep its brackets.
+- Whisper may have misheard the source (homophones, wrongly split words, dropped "pas"/"ne"): use the previous and upcoming cues to decide what was really said. Never invent a specific meaning the source and context do not support.
+- Keep the same register. Do not sanitize or soften crude language. Keep the dialogue dashes, <i> tags and line breaks ("\\n") of the draft. Natural spoken English, no hedging.
+
+INPUT / OUTPUT
+- The user message is JSON with: "source_language", optional "film_notes", "previous_cues", "upcoming_cues" (context only), and "revise" (an object mapping a cue key to {"src", "draft", "problem"}).
+- Reply with ONE JSON object and nothing else. It must contain EXACTLY the same keys as "revise", each mapped to a non-empty string with the corrected English subtitle."""
 
 
 def names_clause(names) -> str:
