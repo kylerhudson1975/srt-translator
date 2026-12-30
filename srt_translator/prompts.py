@@ -1,4 +1,7 @@
-LANG_NAMES = {"fr": "French", "it": "Italian", "de": "German"}
+LANG_NAMES = {"fr": "French", "it": "Italian", "de": "German", "zh": "Chinese", "yue": "Cantonese", "ja": "Japanese"}
+
+# Languages the Translate tab (and --cli --lang) can translate into English.
+TRANSLATE_LANGS = ("fr", "it", "de", "zh", "yue", "ja")
 
 SYSTEM_PROMPT = """You are a professional subtitle translator doing DYNAMIC-EQUIVALENCE translation of dialogue from 1970s-1980s European cinema (erotic films, sex comedies, exploitation, thrillers, dramas) into natural spoken English.
 
@@ -99,3 +102,89 @@ def names_clause(names) -> str:
         "a shortened form that is clearly someone else, or a similar name the "
         "context treats as distinct."
     )
+
+
+# Extra guidance appended to the system prompts when the source is Chinese or Cantonese.
+# The general rules (cue structure, tone, ASR repair, no sanitizing) stay the same.
+CHINESE_GUIDANCE = """
+
+CHINESE SOURCE
+- The source is Chinese. It may be Simplified or Traditional characters, and it may be Mandarin or (for Cantonese) written Cantonese. Read both scripts equally well and always write the English in plain English.
+- Chinese has no articles and usually no tense marking. Supply the English articles ("a", "the") and the tense the scene calls for (past, present, future), judged from the neighbouring cues.
+- Subjects and objects are often dropped. Restore the pronoun the context implies (I, you, he, she, we, they), and get gender from context, film_notes or character names, since spoken "ta" sounds the same for he and she.
+- Measure words (个, 位, 只, 条, 张, 本 and the Cantonese 個, 隻) are grammar, not content. Do not translate them as "piece" or "item"; use the natural English count or article ("三个人" is "three people", "那只狗" is "that dog").
+- Aspect and modal particles (了, 着, 过, 吧, 呢, 吗, 啊, and Cantonese 咗, 嘅, 喺, 唔, 冇, 佢, 咩, 㗎, 啦) carry tense, mood and attitude. Render their effect in natural English (a question, a suggestion, impatience, resignation) rather than adding extra words for each particle.
+- Chengyu and other four-character idioms, proverbs and set phrases are never translated character by character. Give the equivalent English idiom or a natural phrase with the same meaning and force ("画蛇添足" is "overdoing it" / "gilding the lily", not "drawing a snake and adding feet").
+- Forms of address and kinship terms (大哥, 小姐, 老板, 师傅, 老婆) become the natural English address or relationship for the period and tone, or are dropped if English would not say them.
+- Chinese names stay as names in pinyin or the spelling given in character_names; do not translate the meaning of a name.
+- A title in 《》 or 「」 is a title. Translate it faithfully and literally (《我全都要》 is "Have It All" / "I Want It All", not an unrelated phrase). Keep the same name spelling across cues.
+- Whisper sometimes writes the wrong homophone character (same or similar sound, different meaning), mixes Simplified and Traditional, or drops a 不 or 没. Use the neighbouring cues to recover what was actually said, including dropped negation, and translate that.
+- Chinese subtitles often have no spaces between words, and may use full-width punctuation (，。！？). Treat them as ordinary sentences. The English output uses normal English spacing and punctuation."""
+
+
+
+CHINESE_ASR_GUIDANCE = """
+CHINESE SPEECH-RECOGNITION MIX-UPS
+- Whisper often writes a Chinese word with the wrong characters that sound the same or similar. When a phrase is odd in context, prefer the technical or in-context reading, especially in talks, product launches, interviews and documentaries. Common examples:
+  巨星智能 / 巨神智能 -> 具身智能 (embodied intelligence / embodied AI); 巨星偶像 / 巨神偶像 -> 具身偶像 (an embodied idol, a humanoid idol), not "superstar" or "giant idol" when the subject is a humanoid robot.
+  全双弓 / 全双公 -> 全双工 (full duplex).
+  零动 / 灵洞 / 灵动 -> lively, expressive, agile. 灵动 or 零动 is not a person named Lingdong; 灵动的眼睛 / 零动的眼睛 means "lively eyes".
+  绕格式 / 肉格式 -> RAW format (camera RAW).
+  拟人力巧手 / 灵巧手 -> dexterous hand; 自由度 -> degrees of freedom; 大模型 -> large model; 端到端 -> end-to-end; 本体 -> the robot body / hardware.
+  具身 -> embodied; 多模态 / 全模态 -> multimodal / all modalities; 关键帧 is not keynote; Knote / 抠note -> keynote (a keynote speech). Never leave the spelling "Knote" in the English.
+- Use the neighbouring cues to decide. Do not translate the mistaken characters literally (巨星 is not "superstar" if the talk is about embodied robots).
+- Do not write your reasoning, alternatives, glosses or notes in the subtitle. Output only the English line.
+- Keep each English cue short enough for at most 2 lines of about 42 characters. If a literal translation would be longer, use concise subtitle wording that keeps the meaning and tone."""
+
+
+JAPANESE_GUIDANCE = """
+JAPANESE SOURCE GUIDANCE
+- Japanese frequently omits subjects and objects ("I", "you", "he", "she", "it", "they"). Supply the right pronouns and referents from the surrounding cues and context so every English line reads naturally and unambiguously.
+- Match register and politeness (keigo / です・ます vs. casual / rough / intimate speech だ・ぞ・ぜ・わ・よ・ね・かな) with natural English tone rather than stiff literal phrasing.
+- Honorifics default: drop everyday suffixes (-san, -kun, -chan) in natural English subtitles unless a specific title or relationship role matters (render -sensei as Doctor/Professor/Teacher, -sama as Lord/Lady/Sir/Ma'am, -senpai as Senpai or senior role), and stay consistent across the file.
+- Render sentence-final particles (よ, ね, わ, ぞ, ぜ, の, かな, じゃん, だろう) through natural English tone, emphasis, or tag questions — never literally.
+- Render onomatopoeia and mimetic words (擬音語/擬態語) as natural English verbs, adverbs, or adjectives, not literal sound repetitions.
+- Name order: use standard Western order (Given Surname) for English subtitles unless period/historical context calls for surname-first, and stay consistent; replace middle-dot separators (・) in foreign names with normal spaces.
+- Decode katakana loanwords back into standard English words and names (e.g., コーヒー -> coffee, ホテル -> hotel), and adapt puns or wordplay into natural English equivalents rather than adding notes.
+- Japanese subtitle conventions: translate SDH sound cues in parentheses like (あえぎ声) into concise English parentheticals like (panting); for speaker prefixes like (圭子)それが…, render the dialogue cleanly (keeping a speaker label only when helpful for clarity); preserve ♪ on song lines; treat ～ and ー as expressive lengthening or pauses; ignore inline furigana readings.
+- Do not translate a single Japanese line into a run-on English paragraph. Keep each cue crisp, spoken, and within 2 lines of 42 characters."""
+
+def language_clause(lang) -> str:
+    """Extra system-prompt instructions for Chinese-family source languages."""
+    code = (lang or "").strip().lower()
+    if code in ("zh", "yue", "chinese", "cantonese", "mandarin"):
+        return CHINESE_GUIDANCE + "\n" + CHINESE_ASR_GUIDANCE
+    if code in ("ja", "jp", "jpn", "japanese"):
+        return JAPANESE_GUIDANCE
+    return ""
+
+
+CONDENSE_PROMPT = """You are shortening English subtitles that are too long to read on screen. Each item gives the source line and the current English draft.
+
+RULES
+- Rewrite the draft as a concise subtitle with the SAME meaning, tone and register. Keep it natural spoken English.
+- The result must fit in at most 2 lines of about 42 characters. Each item may give "max_chars": the character budget for that cue (about 17 characters per second of its duration, never more than 84). Aim close to that budget. Do not summarize far below it.
+- Shorten gently. Keep every name, number, negation and clause. Cut only filler, repetition and throat-clearing, and use tighter wording. Never drop a name such as a person, channel or product, and never drop a clause that adds meaning.
+- The shortened line must be wrappable into 2 lines of at most 42 characters at word boundaries.
+- Do not sanitize or soften crude language. Do not add notes, brackets, alternatives or commentary.
+- Keep dialogue dashes when two speakers share the cue.
+
+INPUT / OUTPUT
+- The user message is JSON with "source_language", optional "film_notes", "previous_cues", "upcoming_cues" (context only), and "revise" (cue key -> {"src", "draft", "problem"}).
+- Reply with ONE JSON object and nothing else, with EXACTLY the same keys as "revise", each mapped to the shortened English subtitle as a non-empty string."""
+
+
+SANITY_PROMPT = """You are correcting ONE English subtitle that failed a sanity check. Output only the translation of that one cue.
+
+RULES
+- The item gives "src" (the source line), "draft" (the current English) and "problem" (what is wrong).
+- Rewrite the draft so the named problem is gone. Keep the meaning of the source. Do not add commentary.
+- Write only the English subtitle line. No notes, no alternatives, no brackets, no explanations, no "better said".
+- If the source is a title in 《》 or quotation marks, translate that title faithfully and literally. Do not replace a title with an unrelated phrase. Keep names consistent with the neighbouring cues.
+- Do not insert filler such as "enough", "certain", "way", "maybe", "better said" or "or rather" unless the source supports it.
+- Do not run words together. Use normal English spelling and grammar.
+- Keep numbers and names from the source.
+
+INPUT / OUTPUT
+- The user message is JSON with "source_language", "previous_cues", "upcoming_cues" (context only), and "revise" (one cue key -> {"src", "draft", "problem"}).
+- Reply with ONE JSON object and nothing else, with EXACTLY the same key, mapped to the corrected English subtitle as a non-empty string."""

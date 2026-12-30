@@ -1,8 +1,8 @@
 SRT TRANSLATOR
-Dynamic-equivalent subtitle translation (free, offline by default): French / Italian / German  ->  natural spoken English.
+Dynamic-equivalent subtitle translation (free, offline by default): French / Italian / German / Chinese / Cantonese / Japanese  ->  natural spoken English.
 Made for 1970s-80s European erotic and exploitation films. Adult dialogue is translated faithfully,
-not sanitized. Cue numbers and timestamps are NEVER sent to the AI: they are copied from your
-original file exactly, and only the dialogue text is replaced.
+not sanitized. Timestamps are NEVER sent to the AI: they are copied from your original file.
+If a long cue is split, the new parts divide that cue's original time span and the cues are renumbered.
 
 
 FIRST-TIME SETUP
@@ -27,8 +27,13 @@ The key is stored only on this PC, in  %APPDATA%\SRT Translator\config.json
 
 USING IT — TRANSLATE AN EXISTING SRT
 There are two tabs. This one is "Translate an SRT".
-1. "Source SRT": Browse to the French/Italian/German .srt file.
-2. "Source language": pick French, Italian or German.
+1. "Source SRT": Browse to the French/Italian/German/Chinese/Cantonese/Japanese .srt file.
+   If the file is named CHINESE.srt or CANTONESE.srt (or ends in .zh.srt / .yue.srt),
+   the Source language is picked for you.
+2. "Source language": pick French, Italian, German, Chinese or Cantonese.
+   Chinese means Mandarin or written Chinese, in Simplified or Traditional characters.
+   Cantonese is for spoken Cantonese or Cantonese subtitles.
+   Japanese: everyday honorifics (-san, -kun, -chan) are dropped; meaningful titles are rendered in English.
 3. "Output SRT": filled in automatically as the same name as the video (for example
    The Night Watch (1976).srt) in that video's folder, so VLC and other players load it
    by themselves. A language code like .en.srt would stop VLC from auto-loading it.
@@ -58,7 +63,7 @@ to turn speech into cues. The new source-language .srt can then go through the T
 
 1. "Video or audio": Browse to the film (or a sound file).
 2. "Output SRT": filled in automatically as the language name in capital letters in the
-   film's folder, for example FRENCH.srt, ITALIAN.srt or GERMAN.srt (or SUBTITLES.srt
+   film's folder, for example FRENCH.srt, ITALIAN.srt, GERMAN.srt, CHINESE.srt, CANTONESE.srt or JAPANESE.srt (or SUBTITLES.srt
    if you leave Language on Auto-detect). "Save to..." lets you pick another place.
    If the file already exists, you get Overwrite / Keep both / Cancel.
 3. Engine: GPU (graphics card, fast) or CPU (processor, slower, always works).
@@ -84,7 +89,7 @@ to turn speech into cues. The new source-language .srt can then go through the T
    suggests a match from the Language setting above, but you can change it. Labels look
    like:  Track 2: French, AC3 5.1, "Original"
 7. Optional: "Only first … minutes" for a quick test. Leave it blank for the whole film.
-8. Optional: tick "Then translate the new subtitles to English" (French / Italian / German).
+8. Optional: tick "Then translate the new subtitles to English" (French / Italian / German / Chinese / Cantonese / Japanese).
    The English file is saved as the exact name of the video (Title (1976).srt) in the
    film's folder, so VLC loads it automatically. The French (or Italian, etc.) transcript
    stays FRENCH.srt. If either file already exists, you get Overwrite / Keep both / Cancel.
@@ -116,8 +121,17 @@ WHAT IT DOES
 * Cues that are only music symbols or blank are copied as they are.
 * Output keeps the original line-ending style (CRLF/LF) and is saved as UTF-8.
 
+NEW SINCE 1.2.10 (version 1.2.22)
+* Chinese, Cantonese, and Japanese sources; extra limits on the length of these batches.
+* Retries when Ollama stops because the model repeats itself.
+* Long cues are shortened, or split into sequential cues of at most two lines of about 42 characters.
+  Use --no-split-long-cues to keep the original cue count and timestamps.
+* More checks for leftover source-language text, garbled words, filler, and leaked model commentary.
+* The window position, size, and maximized state are remembered between launches.
+* With local models, translation quality and wording vary from run to run.
+
 PROBLEMS AND SAFETY NETS
-* Odd encodings are detected automatically (UTF-8, UTF-8 with BOM, UTF-16, Windows-1252, Latin-1).
+* Odd encodings are detected automatically (UTF-8, UTF-8 with BOM, UTF-16, Windows-1252, Latin-1, Chinese GB18030/GBK and Big5, and Japanese CP932/Shift-JIS and EUC-JP).
 * Malformed SRTs: missing cue numbers are numbered; timestamps like 00:00:01.5 or 0:0:5,000 are
   repaired; unreadable timestamp lines are skipped. Every repair is listed as a Warning in the log.
   A file with no valid timestamps at all is refused with a clear message.

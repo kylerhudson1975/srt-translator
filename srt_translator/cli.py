@@ -9,6 +9,7 @@ from .engine import Cancelled, Options, translate_file
 from .providers import FatalError, MockProvider, OllamaProvider, OpenAICompatProvider
 from .srtfile import SrtError
 from .outpath import default_output_path, default_whisper_output, source_language_sidecar
+from .prompts import TRANSLATE_LANGS
 from .whisper import (
     DEFAULT_MODEL_ID,
     WhisperError,
@@ -40,7 +41,7 @@ def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="SRT Translator")
     ap.add_argument("--cli", metavar="IN.srt", help="translate an existing SRT file")
     ap.add_argument("--whisper", metavar="VIDEO", help="make a timed SRT from a video or audio file")
-    ap.add_argument("--lang", help="source language (fr/it/de for translate; for Whisper also auto, es, sv, da, ...)")
+    ap.add_argument("--lang", help="source language (fr/it/de/zh/yue/ja for translate; for Whisper also auto, es, sv, da, ...)")
     ap.add_argument("--out")
     ap.add_argument("--mock", action="store_true", help="use the offline mock provider (no network)")
     ap.add_argument("--engine", choices=["ollama", "online"], help="override the saved translation engine")
@@ -56,8 +57,12 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--duration", type=float, help="only transcribe the first N seconds")
     ap.add_argument("--audio-track", type=int, metavar="N",
                     help="1-based audio track number (e.g. 2 for Track 2). Default: auto-pick from --lang")
+    ap.add_argument("--split-long-cues", dest="split_long_cues", action="store_true", default=None,
+                    help="split cues that cannot fit 2 lines or exceed reading speed into sequential cues (on by default)")
+    ap.add_argument("--no-split-long-cues", dest="split_long_cues", action="store_false",
+                    help="keep original cue count and timestamps without splitting long cues")
     ap.add_argument("--then-translate", action="store_true",
-                    help="after Whisper, translate the new SRT to English (fr/it/de only)")
+                    help="after Whisper, translate the new SRT to English (fr/it/de/zh/yue/ja only)")
     return ap
 
 
@@ -94,14 +99,22 @@ def main(argv=None) -> int:
 
 def _run_translate(a, cfg, log, cancel, src: str, lang: str) -> int:
     if not lang:
-        log("ERROR: --lang is required when translating (fr, it or de).")
+        log("ERROR: --lang is required when translating (fr, it, de, zh, yue or ja).")
         return 1
     lang = lang.lower()
-    if lang not in ("fr", "it", "de"):
-        log("ERROR: translation supports --lang fr, it or de.")
+    if lang in ("chinese", "mandarin"):
+        lang = "zh"
+    elif lang == "cantonese":
+        lang = "yue"
+    elif lang in ("jp", "jpn", "japanese"):
+        lang = "ja"
+    if lang not in TRANSLATE_LANGS:
+        log("ERROR: translation supports --lang fr, it, de, zh (Chinese), yue (Cantonese) or ja (Japanese).")
         return 1
     out = a.out or default_output_path(src)
     opts = make_options(cfg, a.notes, getattr(a, "names", "") or "")
+    if getattr(a, "split_long_cues", None) is not None:
+        opts.split_long_cues = a.split_long_cues
     if a.batch:
         opts.batch_size = a.batch
     try:
@@ -148,10 +161,10 @@ def _run_whisper(a, cfg, log, cancel) -> int:
         return 1
     log(f"Done: {res.output} ({res.cues} cues)")
     if a.then_translate:
-        tlang = res.language if res.language in ("fr", "it", "de") else None
+        tlang = res.language if res.language in TRANSLATE_LANGS else None
         if not tlang:
-            log("ERROR: --then-translate needs a French, Italian or German soundtrack "
-                "(pick --lang fr/it/de, or let auto-detect choose one of those).")
+            log("ERROR: --then-translate needs a French, Italian, German, Chinese or Cantonese soundtrack "
+                "(pick --lang fr/it/de/zh/yue/ja, or let auto-detect choose one of those).")
             return 1
         a.out = en_out
         return _run_translate(a, cfg, log, cancel, res.output, tlang)

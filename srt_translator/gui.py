@@ -19,9 +19,10 @@ from .outpath import (
     default_output_path,
     default_whisper_output,
     keep_both_path,
+    language_from_filename,
     source_language_sidecar,
 )
-from .prompts import LANG_NAMES
+from .prompts import LANG_NAMES, TRANSLATE_LANGS
 from .providers import FatalError, MockProvider, ProviderError
 from .srtfile import SrtError
 from .whisper import (
@@ -48,7 +49,7 @@ from .whisper import (
     transcribe_file,
 )
 
-LANG_ORDER = ["fr", "it", "de"]
+LANG_ORDER = ["fr", "it", "de", "zh", "yue", "ja"]
 ENGINE_LABELS = {"ollama": "Offline (Ollama, free)", "online": "Online (xAI / OpenAI-compatible)"}
 
 
@@ -232,32 +233,37 @@ class App:
         ttk.Button(f, text="Browse...", command=self.pick_src).grid(row=0, column=2)
 
         ttk.Label(f, text="Source language").grid(row=1, column=0, sticky="w", pady=4)
-        ttk.Combobox(f, textvariable=self.lang, state="readonly", width=14,
+        lang_box = ttk.Combobox(f, textvariable=self.lang, state="readonly", width=14,
                      values=[LANG_NAMES[k] for k in LANG_ORDER]).grid(row=1, column=1, sticky="w", padx=6)
+        self.lang_note = tk.StringVar(value="")
+        ttk.Label(f, textvariable=self.lang_note, foreground="#333", wraplength=560, justify="left").grid(
+            row=2, column=1, columnspan=2, sticky="w", padx=6)
+        self.lang.trace_add("write", lambda *_: self._refresh_lang_note())
+        self._refresh_lang_note()
         eng = ttk.Frame(f)
         eng.grid(row=1, column=1, columnspan=2, sticky="e")
         ttk.Label(eng, text="Engine").pack(side="left", padx=6)
         ttk.Combobox(eng, textvariable=self.engine, state="readonly", width=32,
                      values=list(ENGINE_LABELS.values())).pack(side="left")
 
-        ttk.Label(f, text="Output SRT").grid(row=2, column=0, sticky="w", pady=4)
+        ttk.Label(f, text="Output SRT").grid(row=3, column=0, sticky="w", pady=4)
         e = ttk.Entry(f, textvariable=self.out)
-        e.grid(row=2, column=1, sticky="we", padx=6)
+        e.grid(row=3, column=1, sticky="we", padx=6)
         e.bind("<Key>", lambda ev: setattr(self, "out_user_edited", True))
-        ttk.Button(f, text="Save to...", command=self.pick_out).grid(row=2, column=2)
+        ttk.Button(f, text="Save to...", command=self.pick_out).grid(row=3, column=2)
 
-        ttk.Label(f, text="Film notes", font=("Segoe UI", 10, "bold")).grid(row=3, column=0, sticky="nw", pady=4)
+        ttk.Label(f, text="Film notes", font=("Segoe UI", 10, "bold")).grid(row=4, column=0, sticky="nw", pady=4)
         self.notes_box = tk.Text(f, height=3, wrap="word", font=("Segoe UI", 10))
-        self.notes_box.grid(row=3, column=1, columnspan=2, sticky="we", padx=6, pady=4)
+        self.notes_box.grid(row=4, column=1, columnspan=2, sticky="we", padx=6, pady=4)
         if self.notes.get():
             self.notes_box.insert("1.0", self.notes.get())
         ttk.Label(f, foreground="#333", wraplength=560, justify="left",
                   text="Title, year and setting (auto-filled from the folder name).").grid(
-            row=4, column=1, columnspan=2, sticky="w", padx=6)
+            row=5, column=1, columnspan=2, sticky="w", padx=6)
 
-        ttk.Label(f, text="Character names").grid(row=5, column=0, sticky="w", pady=4)
+        ttk.Label(f, text="Character names").grid(row=6, column=0, sticky="w", pady=4)
         names_entry = ttk.Entry(f, textvariable=self.char_names)
-        names_entry.grid(row=5, column=1, columnspan=2, sticky="we", padx=6, pady=4)
+        names_entry.grid(row=6, column=1, columnspan=2, sticky="we", padx=6, pady=4)
         names_entry.bind("<Key>", lambda ev: setattr(self, "_names_user_edited", True))
         self._hover_tip(
             names_entry,
@@ -270,10 +276,10 @@ class App:
                   text="Optional. Comma-separated names to keep exactly, e.g. Doriana, Siro, Dr. Orloff. "
                        "Also corrects close mishearings (like Rihanna → Doriana). "
                        "Remembered for this film.").grid(
-            row=6, column=1, columnspan=2, sticky="w", padx=6)
+            row=7, column=1, columnspan=2, sticky="w", padx=6)
 
         bar = ttk.Frame(f)
-        bar.grid(row=7, column=0, columnspan=3, sticky="we", pady=8)
+        bar.grid(row=8, column=0, columnspan=3, sticky="we", pady=8)
         self.run_btn = ttk.Button(bar, text="Translate", command=self.start)
         self.run_btn.pack(side="left")
 
@@ -365,7 +371,7 @@ class App:
             row=12, column=1, columnspan=2, sticky="w", padx=6, pady=(0, 8))
 
         ttk.Checkbutton(
-            f, text="Then translate the new subtitles to English (French, Italian or German films; uses the Translate tab settings)",
+            f, text="Then translate the new subtitles to English (French, Italian, German, Chinese or Cantonese films; uses the Translate tab settings)",
             variable=self.w_then,
         ).grid(row=13, column=0, columnspan=3, sticky="w", pady=(4, 4))
 
@@ -511,6 +517,23 @@ class App:
                 return k
         return "ollama"
 
+    SOURCE_LANG_NOTES = {
+        "Chinese": (
+            "Chinese: Mandarin or written Chinese, in Simplified or Traditional characters. "
+            "Files saved as GB18030 or Big5 are read correctly too. A transcript made from the "
+            "audio is saved as CHINESE.srt."
+        ),
+        "Cantonese": (
+            "Cantonese: spoken Cantonese or Cantonese subtitles, in Simplified or Traditional "
+            "characters. A transcript made from the audio is saved as CANTONESE.srt. "
+            "For Cantonese audio, use the Large Turbo or Large v3 Whisper model."
+        ),
+    }
+
+    def _refresh_lang_note(self):
+        if hasattr(self, "lang_note"):
+            self.lang_note.set(self.SOURCE_LANG_NOTES.get(self.lang.get(), ""))
+
     def lang_code(self):
         for k, v in LANG_NAMES.items():
             if v == self.lang.get():
@@ -566,6 +589,9 @@ class App:
                 self._set_notes(guessed)
                 self._auto_notes = guessed
             self._load_names_for_src(p)
+            guessed_lang = language_from_filename(p)
+            if guessed_lang:
+                self.lang.set(guessed_lang)
 
     def pick_out(self):
         init = self.out.get() or "translation.en.srt"
@@ -738,10 +764,10 @@ class App:
         except ValueError:
             messagebox.showerror(APP_NAME, "“Only first … minutes” must be a number, or left blank.")
             return
-        if self.w_then.get() and lang != "auto" and lang not in ("fr", "it", "de"):
+        if self.w_then.get() and lang != "auto" and lang not in TRANSLATE_LANGS:
             if not messagebox.askyesno(
                 APP_NAME,
-                "Then translate to English only works for French, Italian or German. "
+                "Then translate to English only works for French, Italian, German, Chinese or Cantonese. "
                 "Make the source-language subtitles without translating?",
             ):
                 return
@@ -797,9 +823,9 @@ class App:
                     cancel=self.cancel_ev,
                 )
                 if then:
-                    tlang = res.language if res.language in ("fr", "it", "de") else None
+                    tlang = res.language if res.language in TRANSLATE_LANGS else None
                     if not tlang:
-                        q.put(("log", "Skipping English translation: the soundtrack was not French, Italian or German."))
+                        q.put(("log", "Skipping English translation: the soundtrack was not French, Italian, German, Chinese or Cantonese."))
                         q.put(("wdone", res))
                         return
                     dest = en_out or default_output_path(src)
@@ -1007,7 +1033,9 @@ class App:
 
 def main():
     root = tk.Tk()
-    App(root)
+    app = App(root)
+    from .windowstate import WindowMemory
+    WindowMemory(root, app)
     root.mainloop()
     return 0
 

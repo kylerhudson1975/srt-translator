@@ -48,7 +48,7 @@ _LANG_SUFFIXES: Set[str] = {
 
 GENERIC_SRT_NAMES = {
     "FRENCH", "ITALIAN", "GERMAN", "SPANISH", "SWEDISH", "DANISH",
-    "ENGLISH", "PORTUGUESE", "DUTCH", "SUBS", "SUBTITLES", "SUBTITLE",
+    "ENGLISH", "PORTUGUESE", "DUTCH", "CHINESE", "MANDARIN", "CANTONESE", "SUBS", "SUBTITLES", "SUBTITLE",
 }
 
 _LANG_PART = re.compile(r"^(?P<head>.*)\.(?P<suf>[A-Za-z]{2,8})$")
@@ -164,6 +164,7 @@ SOURCE_LANG_FILENAMES = {
     "ja": "JAPANESE",
     "ko": "KOREAN",
     "zh": "CHINESE",
+    "yue": "CANTONESE",
     "ar": "ARABIC",
 }
 
@@ -201,3 +202,32 @@ def source_language_sidecar(video_or_srt: str) -> str:
     main = default_sidecar_srt(video_or_srt)
     base, ext = os.path.splitext(main)
     return f"{base} (source){ext}"
+
+
+_FILENAME_LANGS = {
+    "chinese": "Chinese", "mandarin": "Chinese", "zh": "Chinese", "chi": "Chinese", "zho": "Chinese",
+    "cantonese": "Cantonese", "yue": "Cantonese",
+    "japanese": "Japanese", "ja": "Japanese", "jp": "Japanese", "jpn": "Japanese",
+    "french": "French", "fr": "French", "fre": "French", "fra": "French",
+    "italian": "Italian", "it": "Italian", "ita": "Italian",
+    "german": "German", "de": "German", "ger": "German", "deu": "German",
+}
+
+
+def language_from_filename(path: str) -> Optional[str]:
+    """Source-language name suggested by a file name such as CHINESE.srt or Film.zh.srt.
+
+    Returns None when the name does not clearly name a translatable language.
+    """
+    stem = os.path.splitext(os.path.basename(path or ""))[0].strip().lower()
+    if not stem:
+        return None
+    if stem in _FILENAME_LANGS:
+        return _FILENAME_LANGS[stem]
+    m = _LANG_PART.match(stem)
+    if m and m.group("head"):
+        return _FILENAME_LANGS.get(m.group("suf").lower())
+    m2 = re.match(r"^\d+[_\-\s]+([a-z]+)$", stem)
+    if m2:
+        return _FILENAME_LANGS.get(m2.group(1).lower())
+    return None

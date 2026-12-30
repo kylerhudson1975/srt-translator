@@ -19,7 +19,7 @@ from . import APP_NAME, __version__
 from .config import config_dir
 from .engine import Cancelled
 from .outpath import default_whisper_output
-from .srtfile import Cue, format_ms, parse_srt, reflow, timing_line, write_srt
+from .srtfile import Cue, display_width, format_ms, is_cjk_text, parse_srt, reflow, timing_line, write_srt
 
 WHISPER_RELEASE = "b5907"  # official Windows binaries; tagged v1.9.6 has none
 CPU_ZIP_URL = (
@@ -143,6 +143,7 @@ WHISPER_LANGS: List[Tuple[str, str]] = [
     ("ja", "Japanese"),
     ("ko", "Korean"),
     ("zh", "Chinese"),
+    ("yue", "Cantonese"),
     ("ar", "Arabic"),
 ]
 
@@ -264,7 +265,8 @@ _LANG_ALIASES = {
     "tr": {"tr", "tur", "turkish"},
     "ja": {"ja", "jpn", "japanese"},
     "ko": {"ko", "kor", "korean"},
-    "zh": {"zh", "chi", "zho", "cmn", "chinese"},
+    "zh": {"zh", "chi", "zho", "cmn", "chinese", "mandarin"},
+    "yue": {"yue", "cantonese"},
     "ar": {"ar", "ara", "arabic"},
 }
 _TAG_TO_CODE = {alias: code for code, aliases in _LANG_ALIASES.items() for alias in aliases}
@@ -465,7 +467,7 @@ def pick_default_audio(tracks: List[AudioTrack], language: str = "auto") -> int:
             non_en = 0
         else:
             # Auto: prefer original/default first, then a non-English track.
-            # (On Kyle's discs the default is usually the original language.)
+            # (The default audio track is usually the original language.)
             if t.lang_code and t.lang_code != "en":
                 non_en = 12
             elif not t.lang_code:
@@ -999,16 +1001,20 @@ def _merge_short_fragments(cues: List[Cue], max_chars: int = MAX_LINE_CHARS, max
     for c in cues[1:]:
         prev = out[-1]
         gap = c.start_ms - prev.end_ms
-        a_flat = " ".join((prev.text or "").split())
-        b_flat = " ".join((c.text or "").split())
-        combined = (a_flat + " " + b_flat).strip()
+        if is_cjk_text(prev.text or "") or is_cjk_text(c.text or ""):
+            a_flat = "".join((prev.text or "").split())
+            b_flat = "".join((c.text or "").split())
+        else:
+            a_flat = " ".join((prev.text or "").split())
+            b_flat = " ".join((c.text or "").split())
+        combined = _join_text(a_flat, b_flat)
         dur = c.end_ms - prev.start_ms
-        short_b = (c.end_ms - c.start_ms) < _SHORT_FRAG_MS or len(b_flat) <= 12
-        a_open = bool(a_flat) and not re.search(r"[.!?…]$", a_flat)
+        short_b = (c.end_ms - c.start_ms) < _SHORT_FRAG_MS or _text_len(b_flat) <= 12
+        a_open = bool(a_flat) and not _SENTENCE_END_RE.search(a_flat)
         can = (
             -50 <= gap <= _MERGE_GAP_MS
             and dur <= max_ms
-            and len(combined) <= max_chars * 2
+            and _text_len(combined) <= max_chars * 2
             and (short_b or a_open)
             # Don't glue two finished sentences just because the gap is 0.
             and (a_open or short_b)
@@ -1074,7 +1080,39 @@ def _strip_leaked_index(text: str) -> str:
     return "\n".join(lines)
 
 
+_SENTENCE_END_RE = re.compile(r"[.!?…。！？]$")
+
+
+def _join_text(a: str, b: str) -> str:
+    """Join two pieces of cue text. Chinese pieces are joined without a space."""
+    a = (a or "").strip()
+    b = (b or "").strip()
+    if not a:
+        return b
+    if not b:
+        return a
+    if is_cjk_text(a) or is_cjk_text(b):
+        if a[-1].isascii() and a[-1].isalnum() and b[0].isascii() and b[0].isalnum():
+            return a + " " + b
+        return a + b
+    return a + " " + b
+
+
+def _text_len(s: str) -> int:
+    return display_width(s) if is_cjk_text(s) else len(s)
+
+
 def _parts_for_split(text: str) -> List[str]:
+    if is_cjk_text(text):
+        flat = "".join(text.split())
+        parts = [p for p in re.split(r"(?<=[。！？!?…])", flat) if p]
+        if len(parts) >= 2:
+            return parts
+        # No spaces between words: split a long Chinese line in the middle.
+        if len(flat) < 8:
+            return [flat] if flat else []
+        mid = len(flat) // 2
+        return [flat[:mid], flat[mid:]]
     flat = " ".join(text.split())
     parts = [p.strip() for p in re.split(r"(?<=[.!?…])\s+", flat) if p.strip()]
     if len(parts) >= 2:

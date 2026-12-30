@@ -23,6 +23,7 @@ DEFAULTS = {
     "whisper_engine": "gpu",
     "whisper_model": "large-v3-turbo-q5_0",
     "whisper_language": "auto",
+    "window": None,                # main window: width, height, x, y, maximized
 }
 
 OLLAMA_PRESETS = [
@@ -66,6 +67,25 @@ def load_config() -> dict:
     if not cfg["api_key"]:
         cfg["api_key"] = os.environ.get("XAI_API_KEY", "")
     return cfg
+
+
+def save_window(window: dict) -> None:
+    """Update only the window setting, leaving every other saved setting as it is on disk."""
+    data = {}
+    try:
+        with open(config_path(), "r", encoding="utf-8") as f:
+            existing = json.load(f)
+        if isinstance(existing, dict):
+            data = existing
+    except FileNotFoundError:
+        pass
+    out = {k: data.get(k, DEFAULTS[k]) for k in DEFAULTS}
+    out["window"] = window
+    os.makedirs(config_dir(), exist_ok=True)
+    tmp = config_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(out, f, indent=2)
+    os.replace(tmp, config_path())
 
 
 def save_config(cfg: dict) -> None:

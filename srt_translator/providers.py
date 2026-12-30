@@ -36,6 +36,18 @@ class FatalError(ProviderError):
     """Bad key, wrong URL/model, no credit, ...: retrying will not help."""
 
 
+class RepeatLimitError(ProviderError):
+    """Ollama stopped generating because the model kept repeating the same tokens
+    ('prediction aborted, token repeat limit reached'). Retrying the identical request
+    usually fails the same way, so the engine retries with changed sampling settings
+    and without the surrounding context instead of treating it as a network error."""
+
+
+def is_repeat_limit_message(msg) -> bool:
+    s = str(msg or "").lower()
+    return "repeat limit" in s or "token repeat" in s
+
+
 class OpenAICompatProvider:
     def __init__(self, api_key: str, base_url: str, model: str,
                  temperature: Optional[float] = 0.6, timeout: float = 300.0, log=None):
@@ -80,7 +92,7 @@ class OpenAICompatProvider:
     def _post(self, body: dict) -> Tuple[str, dict]:
         req = urllib.request.Request(
             self.base_url + "/chat/completions",
-            data=json.dumps(body).encode("utf-8"),
+            data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
             headers={"Content-Type": "application/json",
                      "Authorization": "Bearer " + self.api_key,
                      "User-Agent": f"SRT-Translator/{__version__}"},
@@ -128,6 +140,12 @@ class _BadRequest(Exception):
 # Without a cap, Gemma 4 can fill the whole context (~6,500 tokens, ~14 minutes).
 OLLAMA_REPEAT_PENALTY = 1.15
 OLLAMA_REPEAT_LAST_N = 128
+# v1.2.11: on retries (and especially after a token-repeat abort) sampling is escalated.
+OLLAMA_RETRY_REPEAT_PENALTY_STEP = 0.10
+OLLAMA_RETRY_REPEAT_PENALTY_MAX = 1.60
+OLLAMA_RETRY_TEMPERATURE_STEP = 0.10
+OLLAMA_RETRY_TEMPERATURE_MAX = 1.00
+OLLAMA_RETRY_REPEAT_LAST_N = 256
 OLLAMA_STOPS = ("<|im_end|>", "<end_of_turn>", "<|eot_id|>")
 
 
@@ -136,6 +154,30 @@ def num_predict_for(n_cues: int, num_ctx: int = 8192) -> int:
     n = max(1, int(n_cues or 1))
     ctx = max(512, int(num_ctx or 8192))
     return int(min(ctx // 2, max(384, 96 * n + 256)))
+
+
+def ollama_retry_options(level: int, base_temperature: float, repeat_limit: bool = False) -> dict:
+    """Sampling options for Ollama. Level 0 (first try) is exactly the 1.2.10 request.
+
+    On retries, level >= 1: repeat_penalty 1.25, 1.35, ... (max 1.60), temperature
+    +0.10 per level (max 1.00), a wider repeat_last_n window, and a seed that changes
+    with the level so a retry is not a deterministic copy of the failed attempt.
+    """
+    level = max(0, int(level or 0))
+    if level == 0 and not repeat_limit:
+        return {"temperature": base_temperature,
+                "repeat_penalty": OLLAMA_REPEAT_PENALTY,
+                "repeat_last_n": OLLAMA_REPEAT_LAST_N}
+    step = max(1, level)
+    base = float(base_temperature if base_temperature is not None else 0.5)
+    return {
+        "temperature": round(min(OLLAMA_RETRY_TEMPERATURE_MAX,
+                                  max(base, base + OLLAMA_RETRY_TEMPERATURE_STEP * step)), 3),
+        "repeat_penalty": round(min(OLLAMA_RETRY_REPEAT_PENALTY_MAX,
+                                     OLLAMA_REPEAT_PENALTY + OLLAMA_RETRY_REPEAT_PENALTY_STEP * step), 3),
+        "repeat_last_n": OLLAMA_RETRY_REPEAT_LAST_N,
+        "seed": 7919 * step + (17 if repeat_limit else 0),
+    }
 
 
 def batch_timeout_seconds(num_predict: int, loading: bool = False) -> float:
@@ -290,6 +332,9 @@ class OllamaProvider:
         self.log = lambda m: None
         self._abort_lock = threading.Lock()
         self._abortable: Optional[AbortableHTTP] = None
+        # Set by the engine before a retry (see ollama_retry_options).
+        self.retry_level = 0
+        self.retry_repeat_limit = False
 
     # -- low-level
     def _get(self, path, timeout=5):
@@ -423,11 +468,11 @@ class OllamaProvider:
             "keep_alive": "30m",
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             "options": {
-                "temperature": self.temperature,
+                **ollama_retry_options(getattr(self, "retry_level", 0),
+                                       self.temperature,
+                                       bool(getattr(self, "retry_repeat_limit", False))),
                 "num_ctx": self.num_ctx,
                 "num_predict": npred,
-                "repeat_penalty": OLLAMA_REPEAT_PENALTY,
-                "repeat_last_n": OLLAMA_REPEAT_LAST_N,
                 "top_p": 0.95,
                 "top_k": 64,
                 "stop": list(OLLAMA_STOPS),
@@ -435,7 +480,7 @@ class OllamaProvider:
         }
         if self.think_param:
             body["think"] = False
-        data = json.dumps(body).encode("utf-8")
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         abortable = AbortableHTTP()
         self._set_abortable(abortable)
         finished = threading.Event()
@@ -488,6 +533,8 @@ class OllamaProvider:
     def _raise_http(self, code: int, detail: str):
         if code == 404:
             raise FatalError(f"Ollama does not have the model '{self.model}'. {detail}")
+        if is_repeat_limit_message(detail):
+            raise RepeatLimitError(f"Ollama error {code}: {detail}")
         if code >= 500:
             raise RetryableError(f"Ollama error {code}: {detail}", 3)
         raise FatalError(f"Ollama rejected the request (HTTP {code}): {detail}")
@@ -643,6 +690,8 @@ def read_ollama_chat_stream(lines, on_delta=None, cancel=None, throttle_s: float
             if not isinstance(data, dict):
                 continue
             if data.get("error"):
+                if is_repeat_limit_message(data.get("error")):
+                    raise RepeatLimitError(f"Ollama error: {data.get('error')}")
                 raise RetryableError(f"Ollama error: {data.get('error')}", 3)
             part = (data.get("message") or {}).get("content") or ""
             if part:
